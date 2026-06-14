@@ -1,0 +1,185 @@
+/*
+============================================================
+ HYBRID VLC + RF (FINAL — LED FIXED + RF STABLE)
+============================================================
+*/
+
+#include <SPI.h>
+#include <RH_NRF24.h>
+
+// ---------------- PINS ----------------
+const int LED_PIN = 3;
+const int LDR_PIN = A0;
+
+RH_NRF24 radio(9, 10);
+
+// ---------------- SETTINGS ----------------
+const int VLC_THRESHOLD   = 620;
+const int DARK_THRESHOLD  = 200;
+const int BIT_DURATION_MS = 400;
+
+const int DARK_COUNT_NEEDED  = 3;
+const int LIGHT_COUNT_NEEDED = 3;
+
+// ---------------- STATE ----------------
+int darkCounter  = 0;
+int lightCounter = 0;
+
+String myData = "";
+bool transmitMode = false;
+int txIndex = 0;
+
+unsigned long lastTime = 0;
+
+enum CommMode { VLC_MODE, RF_MODE };
+CommMode currentMode = VLC_MODE;
+CommMode lastPrintedMode = RF_MODE;
+
+// ============================================================
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+
+  Serial.begin(9600);
+
+  if (!radio.init()) {
+    Serial.println("[RF] INIT FAILED");
+    while (1);
+  }
+
+  radio.setChannel(1);
+  radio.setRF(RH_NRF24::DataRate2Mbps,
+              RH_NRF24::TransmitPower0dBm);
+
+  Serial.println("[RF] INIT OK");
+}
+
+// ============================================================
+void updateLOS(int ldrVal) {
+  if (ldrVal < DARK_THRESHOLD) {
+    darkCounter++;
+    lightCounter = 0;
+    if (darkCounter >= DARK_COUNT_NEEDED)
+      currentMode = RF_MODE;
+  } else {
+    lightCounter++;
+    darkCounter = 0;
+    if (lightCounter >= LIGHT_COUNT_NEEDED)
+      currentMode = VLC_MODE;
+  }
+}
+
+// ============================================================
+void printModeIfChanged() {
+  if (currentMode != lastPrintedMode) {
+    Serial.println(currentMode == VLC_MODE ?
+                   "\n[MODE] VLC" :
+                   "\n[MODE] RF FALLBACK");
+    lastPrintedMode = currentMode;
+  }
+}
+
+// ============================================================
+void rfSendBit(char bit) {
+  uint8_t payload = (uint8_t)bit;
+  radio.send(&payload, 1);
+  radio.waitPacketSent();
+}
+
+// ============================================================
+void loop() {
+
+  // -------- SERIAL COMMAND --------
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+
+    if (cmd.startsWith("T")) {
+      myData = cmd.substring(1);
+      transmitMode = true;
+      txIndex = 0;
+
+      Serial.print("Transmitting: ");
+      Serial.println(myData);
+    }
+
+    else if (cmd == "R") {
+      transmitMode = false;
+      Serial.println("Switched to RECEIVE mode");
+    }
+  }
+
+  // ==========================================================
+  // TIMED EXECUTION (SYNC EVERYTHING)
+  // ==========================================================
+  if (millis() - lastTime >= BIT_DURATION_MS) {
+
+    lastTime = millis();
+
+    // ========================================================
+    // TRANSMIT
+    // ========================================================
+    if (transmitMode && myData.length() > 0) {
+
+      char bit = myData[txIndex];
+
+      // LED stays ON properly now
+      digitalWrite(LED_PIN, bit - '0');
+
+      // RF send (once per bit)
+      rfSendBit(bit);
+
+      txIndex++;
+      if (txIndex >= myData.length())
+        txIndex = 0;
+    }
+
+    // ========================================================
+    // RECEIVE
+    // ========================================================
+    else {
+
+      digitalWrite(LED_PIN, LOW);
+
+      int ldrVal = analogRead(LDR_PIN);
+
+      updateLOS(ldrVal);
+      printModeIfChanged();
+
+      // VLC
+      if (currentMode == VLC_MODE) {
+
+        if (ldrVal > VLC_THRESHOLD)
+          Serial.print("1");
+        else
+          Serial.print("0");
+      }
+
+      // RF
+      else {
+
+        bool received = false;
+
+        if (radio.available()) {
+
+          uint8_t buf[1];
+          uint8_t len = 1;
+
+          if (radio.recv(buf, &len)) {
+
+            char c = (char)buf[0];
+
+            if (c == '0' || c == '1') {
+              Serial.print(c);
+              received = true;
+            }
+          }
+        }
+
+        if (!received) {
+          Serial.print("0");
+        }
+      }
+    }
+  }
+}
