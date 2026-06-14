@@ -1,0 +1,82 @@
+clc;
+clear;
+close all;
+
+%%  PARAMETERS
+Pt = 1;                          % Transmitted power
+d = 1:0.5:10;                    % Distance (19 values)
+ambient = 0.1:0.1:1;             % 10 values
+
+%%  FIXED LOS (same size as distance)
+LOS = ones(size(d));             % initialize all as LOS available
+LOS(5:8) = 0;                    % simulate blockage
+LOS(12:13) = 0;                  % more blockage
+
+%%  RECEIVED POWER
+Pr_vlc = Pt ./ (d.^2);           % VLC model
+Pr_rf  = Pt ./ (d.^2.2);         % RF model
+
+%%  GRAPH 1 — POWER vs DISTANCE
+figure;
+plot(d, Pr_vlc, 'r-o', 'LineWidth', 2); hold on;
+plot(d, Pr_rf, 'b-s', 'LineWidth', 2);
+legend('VLC','RF');
+xlabel('Distance (m)');
+ylabel('Received Power');
+title('Received Power vs Distance');
+grid on;
+
+%%  APPLY LOS EFFECT
+Pr_vlc_los = Pr_vlc .* LOS;      % VLC affected
+Pr_rf_los  = Pr_rf;              % RF unaffected
+
+%%  GRAPH 2 — LOS AVAILABILITY
+figure;
+stem(d, LOS, 'filled');
+xlabel('Distance (m)');
+ylabel('LOS (1 = Yes, 0 = No)');
+title('Line of Sight Availability');
+grid on;
+
+%%  AMBIENT LIGHT EFFECT
+noise = ambient * 0.5;
+
+% Match sizes properly
+Pr_vlc_short = Pr_vlc(1:length(ambient));
+Pr_rf_short  = Pr_rf(1:length(ambient));
+
+SNR_vlc = Pr_vlc_short ./ noise;
+SNR_rf  = Pr_rf_short ./ 0.1;
+
+%%  GRAPH 3 — SNR vs AMBIENT LIGHT
+figure;
+plot(ambient, SNR_vlc, 'r-o', 'LineWidth', 2); hold on;
+plot(ambient, SNR_rf, 'b-s', 'LineWidth', 2);
+legend('VLC','RF');
+xlabel('Ambient Light Level');
+ylabel('SNR');
+title('Effect of Ambient Light');
+grid on;
+
+%%  FINAL DECISION LOGIC
+disp(" ");
+disp("===== DECISION OUTPUT =====");
+
+for i = 1:length(ambient)
+    
+    if LOS(i) == 1 && SNR_vlc(i) > 1
+        fprintf("Condition %d → Use VLC\n", i);
+    else
+        fprintf("Condition %d → Use RF\n", i);
+    end
+
+end
+
+%%  GRAPH 4 — PERFORMANCE COMPARISON
+figure;
+bar([SNR_vlc; SNR_rf]');
+legend('VLC','RF');
+xlabel('Condition Index');
+ylabel('SNR');
+title('VLC vs RF Performance Comparison');
+grid on;
